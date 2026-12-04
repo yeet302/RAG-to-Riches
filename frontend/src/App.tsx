@@ -4,7 +4,7 @@ import type { Incident, IncidentFeed, Message } from './types';
 import Composer from './components/Composer';
 import IncidentList from './components/IncidentList';
 import Thread from './components/Thread';
-import AccuracyResults from './components/AccuracyResults';
+import AccuracyResults, { resultsHash } from './components/AccuracyResults';
 import AgentStatus from './components/AgentStatus';
 
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -17,7 +17,21 @@ const starterQuestions = [
 ];
 
 export default function App() {
-  const [view, setView] = useState<'investigate' | 'accuracy'>('investigate');
+  // The results page lives at #/results (and #/results/<request id> for one result), so Back works
+  // and a refresh or shared link reopens it.
+  const viewFromHash = () => (window.location.hash.startsWith('#/results') ? 'accuracy' : 'investigate');
+  const [view, setViewState] = useState<'investigate' | 'accuracy'>(viewFromHash);
+  const setView = (next: 'investigate' | 'accuracy') => {
+    if (next !== viewFromHash()) {
+      window.history.pushState(null, '', next === 'accuracy' ? resultsHash() : window.location.pathname + window.location.search);
+    }
+    setViewState(next);
+  };
+  useEffect(() => {
+    const sync = () => setViewState(viewFromHash());
+    window.addEventListener('popstate', sync);
+    return () => window.removeEventListener('popstate', sync);
+  }, []);
   const [sourceNote, setSourceNote] = useState('');
   const [incidentFeed, setIncidentFeed] = useState<IncidentFeed | null>(null);
   const [incidentsError, setIncidentsError] = useState<string | null>(null);
@@ -130,7 +144,7 @@ export default function App() {
       </header>
 
       <main className={view === 'accuracy' ? 'page results-page' : 'page'}>
-        {view === 'accuracy' ? <AccuracyResults /> : <>
+        {view === 'accuracy' ? <AccuracyResults onAsk={(q) => { setView('investigate'); void ask(q); }} /> : <>
         {sourceNote && <p className="source-notice">{sourceNote}</p>}
         {!inChat && <h1 className="hero">What's going on?</h1>}
         <div className={`query-workspace${inChat ? ' compact' : ''}`}>

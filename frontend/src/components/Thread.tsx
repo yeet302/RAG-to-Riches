@@ -9,9 +9,11 @@ interface Props {
   messages: Message[];
   onAsk: (q: string) => void;
   conversationId: string;
+  /** Show the answer before the timings (the results history, where the answer is what you look for). */
+  answerFirst?: boolean;
 }
 
-export default function Thread({ messages, onAsk, conversationId }: Props) {
+export default function Thread({ messages, onAsk, conversationId, answerFirst = false }: Props) {
   return (
     <div className="thread" aria-live="polite">
       {messages.map((m) => {
@@ -45,7 +47,7 @@ export default function Thread({ messages, onAsk, conversationId }: Props) {
         const r = m.response;
         return (
           <div key={m.id} className="msg assistant">
-            <Performance response={r} />
+            {!answerFirst && <Performance response={r} />}
             {r.synthesis && (
               <div className="answer-provenance">
                 <span className="pill">
@@ -72,6 +74,7 @@ export default function Thread({ messages, onAsk, conversationId }: Props) {
             ) : (
               <AnswerCard response={r} onAsk={onAsk} conversationId={conversationId} />
             )}
+            {answerFirst && <Performance response={r} />}
             {r.analysis && (
               <details className="trace">
                 <summary>
