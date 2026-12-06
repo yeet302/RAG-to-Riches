@@ -1,0 +1,6 @@
+# Every Python package the four services need. Azure App Service installs this file when the app is
+# deployed (deploy/DEPLOY_AZURE.md). For local development use orchestrator/requirements-dev.txt.
+-r orchestrator/requirements.txt
+-r logs_agent/requirements.txt
+-r code_agent/requirements.txt
+-r docs_agent/requirements.txt
