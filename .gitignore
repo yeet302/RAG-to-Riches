@@ -20,3 +20,5 @@ orchestrator/results/*accuracy_results.csv
 
 # Azure deployment output (the zip and app settings, which contain keys).
 deploy/out/
+# Local run logs (may contain request data)
+logs_agent/diagnostics/

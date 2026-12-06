@@ -1,5 +1,5 @@
 {
-  "_comment": "Known Ad Service incidents: the planted bugs documented in src/flagd/demo.flagd.json (yeet302/RAG-to-Riches @ 4a70112) and the team's planted-bug tests. The home page lists these; live status comes from Log Analytics (each bug logs its own inject:* tag). Edit this file to add or change incidents.",
+  "_comment": "Known planted incidents: Ad Service flag bugs (demo.flagd.json / planted-bug tests) plus the frontend cart inject. The home page lists these; live status comes from Log Analytics (each bug logs its own inject:* tag). Edit this file to add or change incidents.",
   "incidents": [
     {
       "id": "B-01",
@@ -71,6 +71,19 @@
       "documented_in": [
         {"label": "Flag definition (demo.flagd.json)", "url": "https://github.com/yeet302/RAG-to-Riches/blob/4a701124503f86431f52a000c01d2d73322d39e0/src/flagd/demo.flagd.json"},
         {"label": "OpenTelemetry Demo feature flags", "url": "https://opentelemetry.io/docs/demo/feature-flags/"}
+      ]
+    },
+    {
+      "id": "C-CART",
+      "title": "Shop cart shows empty after items are added",
+      "severity": "SEV2",
+      "service": "frontend",
+      "flag": "none",
+      "tag": "inject:cart-items-dropped",
+      "symptom": "POST /api/cart succeeds, but GET /api/cart returns an empty items list, so the shop UI shows EmptyCart while the cart service still has items.",
+      "question": "Why does the shop cart show empty after items are added? Search recent logs for cart items being dropped along with relevant code files and documentation, then correlate with the frontend cart API and cart service code.",      "documented_in": [
+        {"label": "Frontend cart API inject (cart.ts)", "url": "https://github.com/yeet302/RAG-to-Riches/blob/opentelemetry-demo/src/frontend/pages/api/cart.ts"},
+        {"label": "Cart inject logs stress eval", "url": "https://github.com/yeet302/RAG-to-Riches/blob/main/logs_agent/stress_eval_cart_injected.py"}
       ]
     }
   ]

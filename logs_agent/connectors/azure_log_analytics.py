@@ -20,6 +20,20 @@ from .matching import compact_service_name, core_service_name
 
 OTEL_LOGS_TABLE = "OTelLogs"
 DEFAULT_LOOKBACK = timedelta(days=7)
+
+
+def lookback_from_env(default: timedelta = DEFAULT_LOOKBACK) -> timedelta:
+    """Read AZURE_LOG_ANALYTICS_LOOKBACK_DAYS (1-90); fall back to default on bad values."""
+    raw = os.environ.get("AZURE_LOG_ANALYTICS_LOOKBACK_DAYS")
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        days = int(str(raw).strip())
+    except ValueError:
+        return default
+    if not 1 <= days <= 90:
+        return default
+    return timedelta(days=days)
 PROJECTED_COLUMNS = (
     "TimeGenerated",
     "ServiceName",
@@ -200,7 +214,7 @@ class AzureLogAnalyticsConnector(LogConnector):
         client: Optional[Any] = None,
         credential: Optional[Any] = None,
         table: str = OTEL_LOGS_TABLE,
-        default_lookback: timedelta = DEFAULT_LOOKBACK,
+        default_lookback: Optional[timedelta] = None,
     ) -> None:
         resolved = workspace_id or os.environ.get("AZURE_LOG_ANALYTICS_WORKSPACE_ID")
         if not resolved or not str(resolved).strip():
@@ -213,7 +227,9 @@ class AzureLogAnalyticsConnector(LogConnector):
 
         self.workspace_id = str(resolved).strip()
         self.table = table
-        self.default_lookback = default_lookback
+        self.default_lookback = (
+            default_lookback if default_lookback is not None else lookback_from_env()
+        )
         if client is not None:
             self._client = client
         else:
@@ -355,9 +371,22 @@ class AzureLogAnalyticsConnector(LogConnector):
 
         text = _empty_to_none(query)
         if text:
-            clauses.append(
-                f"| where tostring(Body) contains {escape_kql_string(text)}"
-            )
+            # The model often writes "a OR b" (any-of) or '"a" "b"' (all-of) instead of a
+            # literal phrase; the quotes themselves never appear in log bodies.
+            alternatives = [t.strip() for t in re.split(r"\s+OR\s+", text) if t.strip()][:10]
+            any_of = []
+            for alt in alternatives:
+                phrases = [p.strip() for p in re.findall(r'"([^"]+)"', alt) if p.strip()]
+                if not phrases:
+                    phrases = [alt.strip('"').strip()]
+                if not phrases[0]:
+                    continue
+                all_of = " and ".join(
+                    f"tostring(Body) contains {escape_kql_string(p)}" for p in phrases
+                )
+                any_of.append(f"({all_of})" if len(phrases) > 1 else all_of)
+            if any_of:
+                clauses.append("| where " + " or ".join(any_of))
 
         service_name = _empty_to_none(service)
         if service_name:

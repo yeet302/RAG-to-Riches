@@ -4,14 +4,27 @@ All GitHub code references are resolved to immutable commit SHAs for attribution
 """
 
 import base64
+import contextvars
+import logging
 import re
 import requests
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 import threading
+import time
+from azure.core.exceptions import AzureError
 from azure.identity import DefaultAzureCredential
 from azure.search.documents import SearchClient
 from .config import Settings, APPROVED_REPOSITORY
 from .budget import azure_options, network_timeout, perform
+
+log = logging.getLogger("code_agent")
+# Same file types index_repo.py ingests, so the fallback sees what the index would.
+_SOURCE_SUFFIXES = ('.java', '.py', '.go', '.ts', '.tsx', '.js', '.json', '.yaml', '.yml', '.md', '.proto', '.cs', '.rs')
+_SKIP_PARTS = ('node_modules/', 'dist/', 'vendor/', 'package-lock.json')
+_FALLBACK_MAX_FILES = 80
+# After a search failure, skip Azure for this long instead of re-paying its timeout per call.
+_SEARCH_RETRY_AFTER_SECONDS = 600
 
 
 class CodeRetriever:
@@ -33,6 +46,7 @@ class CodeRetriever:
         self.search = SearchClient(
             settings.search_endpoint, settings.search_index, DefaultAzureCredential()
         )
+        self._search_down_until = 0.0
 
     def _get(self, endpoint, **kwargs):
         params = kwargs.get("params") or {}
@@ -79,19 +93,23 @@ class CodeRetriever:
             return chosen.lower()
         return self._get("commits/" + chosen)["sha"]
 
-    def list_repository_files(self, path_prefix="", limit=150, ref=None):
+    def list_repository_files(self, path_prefix="", limit=150, ref=None, contains=""):
         if (
             path_prefix.startswith("/")
             or ".." in path_prefix.split("/")
             or "\\" in path_prefix
         ):
             raise ValueError("Invalid path prefix")
+        needle = (contains or "").strip().lower()
         sha = self.resolve_commit(ref)
         tree = self._get("git/trees/" + sha, params={"recursive": 1})
+        # Filter BEFORE applying the limit so a keyword can reach files deep in the tree.
         paths = [
             x["path"]
             for x in tree.get("tree", [])
-            if x.get("type") == "blob" and x.get("path", "").startswith(path_prefix)
+            if x.get("type") == "blob"
+            and x.get("path", "").startswith(path_prefix)
+            and (not needle or needle in x["path"].lower())
         ]
         limit = max(1, min(500, int(limit)))
         return {
@@ -104,24 +122,84 @@ class CodeRetriever:
     def search_code(self, query, top=6, ref=None):
         sha = self.resolve_commit(ref)
         top = max(1, min(10, int(top)))
+        if time.monotonic() < self._search_down_until:
+            return self._scan_github(query, top, sha)
         # Filter IN Azure, not after top-K. Each hit includes its source revision.
-        hits = self.search.search(
-            search_text=query,
-            top=top,
-            filter=f"commit eq '{sha}'",
-            select=["path", "start_line", "end_line", "content", "commit"],
-            **azure_options(self.settings.request_timeout_seconds),
-        )
-        return [
-            {
-                "path": h["path"],
-                "start_line": h["start_line"],
-                "end_line": h["end_line"],
-                "content": h["content"][:5000],
-                "commit": h["commit"],
-            }
-            for h in hits
-        ]
+        options = azure_options(self.settings.request_timeout_seconds)
+        options["connection_timeout"] = min(options["connection_timeout"], 5)
+        try:
+            hits = self.search.search(
+                search_text=query,
+                top=top,
+                filter=f"commit eq '{sha}'",
+                select=["path", "start_line", "end_line", "content", "commit"],
+                **options,
+            )
+            return [
+                {
+                    "path": h["path"],
+                    "start_line": h["start_line"],
+                    "end_line": h["end_line"],
+                    "content": h["content"][:5000],
+                    "commit": h["commit"],
+                }
+                for h in hits
+            ]
+        except AzureError as exc:
+            # Missing index, denied access or unreachable service: scan GitHub at the same commit.
+            log.warning("search index unavailable (%s); using GitHub content scan", type(exc).__name__)
+            self._search_down_until = time.monotonic() + _SEARCH_RETRY_AFTER_SECONDS
+            return self._scan_github(query, top, sha)
+
+    def _scan_github(self, query, top, sha):
+        phrase = query.strip().lower()
+        terms = {t for t in re.findall(r"[a-z0-9]+", phrase) if len(t) >= 3}
+        if not terms:
+            return []
+        tree = self._get("git/trees/" + sha, params={"recursive": 1})
+        scored = []
+        for item in tree.get("tree", []):
+            path = item.get("path", "")
+            if (item.get("type") != "blob" or not path.endswith(_SOURCE_SUFFIXES)
+                    or item.get("size", 0) > 150000 or any(p in path for p in _SKIP_PARTS)):
+                continue
+            score = sum(t in path.lower() for t in terms)
+            if score:
+                scored.append((score, path))
+        scored.sort(key=lambda s: -s[0])
+        candidates = [p for _, p in scored[:_FALLBACK_MAX_FILES]]
+
+        def fetch(path):
+            obj = self._get("contents/" + path, params={"ref": sha})
+            return path, base64.b64decode(obj.get("content", "")).decode("utf-8", "replace").splitlines()
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            # Copy the caller's context so each fetch keeps the investigation deadline.
+            futures = [pool.submit(contextvars.copy_context().run, fetch, p) for p in candidates]
+            files = [f.result() for f in futures]
+
+        ranked = []
+        for path, lines in files:
+            best = None
+            for i, line in enumerate(lines):
+                low = line.lower()
+                hit = (2 if phrase in low else 0) + sum(t in low for t in terms)
+                if hit and (best is None or hit > best[0]):
+                    best = (hit, i)
+            if best:
+                ranked.append((best[0], path, lines, best[1]))
+        ranked.sort(key=lambda r: -r[0])
+        results = []
+        for _, path, lines, i in ranked[:top]:
+            lo, hi = max(0, i - 20), min(len(lines), i + 40)
+            results.append({
+                "path": path,
+                "start_line": lo + 1,
+                "end_line": hi,
+                "content": "\n".join(f"{n + 1}: {lines[n]}" for n in range(lo, hi))[:5000],
+                "commit": sha,
+            })
+        return results
 
     def read_source(self, path, start_line=1, end_line=180, ref=None):
         if not path or path.startswith("/") or "\\" in path or ".." in path.split("/"):

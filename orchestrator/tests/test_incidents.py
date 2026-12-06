@@ -30,11 +30,16 @@ def env(monkeypatch):
     monkeypatch.setenv("INCIDENTS_CACHE_SECONDS", "0")
 
 
-def test_catalog_lists_the_five_documented_planted_bugs():
+def test_catalog_lists_the_documented_planted_bugs():
     catalog = load_catalog()
-    assert [e["id"] for e in catalog] == ["B-01", "B-02", "B-03", "B-04", "B-05"]
-    assert {e["flag"] for e in catalog} == {"adFailure", "adTargetedFailure", "adHighCpu", "adEmptyResponse", "adManualGc"}
-    assert all(e["documented_in"] and e["tag"].startswith("inject:ads-") for e in catalog)
+    assert [e["id"] for e in catalog] == ["B-01", "B-02", "B-03", "B-04", "B-05", "C-CART"]
+    assert {e["flag"] for e in catalog} == {
+        "adFailure", "adTargetedFailure", "adHighCpu", "adEmptyResponse", "adManualGc", "none",
+    }
+    assert all(e["documented_in"] and e["tag"].startswith("inject:") for e in catalog)
+    by_id = {e["id"]: e for e in catalog}
+    assert by_id["C-CART"]["tag"] == "inject:cart-items-dropped"
+    assert by_id["C-CART"]["service"] == "frontend"
 
 
 def test_without_a_workspace_nothing_is_marked_active_and_the_ui_says_why():
@@ -55,7 +60,7 @@ def test_status_comes_from_the_logs(monkeypatch):
     assert by_id["B-03"].status == "recent"
     assert by_id["B-02"].status == "not_seen" and by_id["B-02"].occurrences == 0
     assert [i.id for i in feed.incidents][:2] == ["B-01", "B-03"]       # active first, then recent
-    assert feed.live and "1 active now, 2 of 5 seen in the last 7 days" in feed.live_detail
+    assert feed.live and "1 active now, 2 of 6 seen in the last 7 days" in feed.live_detail
 
 
 def test_active_window_is_configurable(monkeypatch):
@@ -68,7 +73,7 @@ def test_active_window_is_configurable(monkeypatch):
 def test_a_failed_log_check_keeps_the_incidents_but_marks_them_unknown(monkeypatch):
     monkeypatch.setenv("AZURE_LOG_ANALYTICS_WORKSPACE_ID", "ws-1")
     feed = service(error=PermissionError("denied")).feed()
-    assert len(feed.incidents) == 5 and {i.status for i in feed.incidents} == {"unknown"}
+    assert len(feed.incidents) == 6 and {i.status for i in feed.incidents} == {"unknown"}
     assert "PermissionError" in feed.live_detail and "az login" in feed.live_detail
 
 

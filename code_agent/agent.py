@@ -54,6 +54,11 @@ upstream_refs_used (array of reference strings from supplied upstream evidence),
 limitations (array of strings).
 
 Every code citation must include its exact retrieved commit SHA and lines read via read_source.
+Cite the narrowest line range that contains the behavior you describe (for a defect, the exact
+statements or block responsible, typically under 20 lines), not the whole file or function you read.
+When you identify a defect, include one citation covering exactly the lines that must change.
+Upstream evidence may include a previous_turn from earlier in the same conversation; reuse its
+code references as starting points and re-read those files before citing them.
 Do not mix evidence from different commits as if it represents one source version.
 When no verified evidence exists, say so and give low confidence.
 """
@@ -121,11 +126,12 @@ def tool_definitions():
     return [
         FunctionTool(
             name="list_repository_files",
-            description="Discover paths in the configured GitHub repository at the requested Git ref. Use if service locations are unknown.",
+            description="Discover paths in the configured GitHub repository at the requested Git ref. Use if service locations are unknown. Pass `contains` with a keyword from the question (e.g. 'cart') to find files anywhere in the repo, not only the first files alphabetically; pass `path_prefix` to scope to a folder.",
             parameters={
                 "type": "object",
                 "properties": {
                     "path_prefix": {"type": "string"},
+                    "contains": {"type": "string"},
                     "limit": {"type": "integer"},
                     "ref": {"type": "string"},
                 },

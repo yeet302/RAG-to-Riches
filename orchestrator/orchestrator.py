@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections import OrderedDict
 from typing import Callable
 from uuid import uuid4
 
@@ -25,11 +26,38 @@ SETTINGS = Settings.from_env()
 
 AGENTS: dict[str, Agent] = build_agents(SETTINGS)
 
+# Follow-ups reuse the previous turn's validated evidence; in-memory and bounded, lost on restart.
+_MAX_CONVERSATIONS = 200
+_MAX_PRIOR_EVIDENCE = 12
+_previous_turns: OrderedDict[str, dict] = OrderedDict()
 
-def merge_findings(findings: list[AgentFinding]) -> dict:
+
+def remember_turn(response: CopilotResponse) -> None:
+    usable = [f for f in response.findings if f.status == "ok"]
+    turn = {
+        "question": response.question,
+        "likely_cause": response.likely_cause,
+        "summaries": {f.agent: f.summary for f in usable},
+        "hypotheses": list(dict.fromkeys(h for f in usable for h in f.hypotheses))[:5],
+        "evidence": [e.model_dump() for e in response.evidence[:_MAX_PRIOR_EVIDENCE]],
+    }
+    if not turn["evidence"]:
+        return
+    for key in {response.conversation_id, response.request_id} - {None}:
+        _previous_turns[key] = turn
+        _previous_turns.move_to_end(key)
+    while len(_previous_turns) > _MAX_CONVERSATIONS:
+        _previous_turns.popitem(last=False)
+
+
+def previous_turn(conversation_id: str | None) -> dict | None:
+    return _previous_turns.get(conversation_id) if conversation_id else None
+
+
+def merge_findings(findings: list[AgentFinding], prior: dict | None = None) -> dict:
     """Only successful, validated evidence crosses the second-stage boundary."""
     usable = [f for f in findings if f.status == "ok"]
-    return {
+    bundle = {
         "summaries": {f.agent: f.summary for f in usable},
         "hypotheses": list(dict.fromkeys(h for f in usable for h in f.hypotheses)),
         "evidence": [e.model_dump() for f in usable for e in f.evidence],
@@ -37,6 +65,11 @@ def merge_findings(findings: list[AgentFinding]) -> dict:
         "agent_statuses": {f.agent: f.status for f in findings},
         "errors": [f.error.model_dump() for f in findings if f.error is not None],
     }
+    if prior:
+        bundle["previous_turn"] = {k: prior[k] for k in ("question", "likely_cause", "summaries", "hypotheses")}
+        refs = {e.get("ref") for e in bundle["evidence"]}
+        bundle["evidence"] += [e for e in prior["evidence"] if e.get("ref") not in refs]
+    return bundle
 
 
 async def call_agent(name: str, registry: dict[str, Agent], question: str,
@@ -162,6 +195,9 @@ async def investigate(question: str, *, incident_id: str | None = None,
     context = {"request_id": str(uuid4()), "intent": plan.intent,
                "original_question": question,
                "incident_id": incident_id, "conversation_id": conversation_id}
+    prior = previous_turn(conversation_id)
+    if prior:
+        context["evidence_bundle"] = merge_findings([], prior)
     route_action = f"Routed with {analysis.source} as '{plan.intent}': {plan.reason}"
     if analysis.warning:
         route_action += f" {analysis.warning}"
@@ -183,7 +219,7 @@ async def investigate(question: str, *, incident_id: str | None = None,
             continue
         if stage == 2:
             merge_started = time.perf_counter()
-            context["evidence_bundle"] = merge_findings(findings)
+            context["evidence_bundle"] = merge_findings(findings, prior)
             timings.append(StepTiming(name="evidence_handoff",
                 latency_ms=(time.perf_counter() - merge_started) * 1000))
         # Give each concurrent specialist its own context and its generated assignment.
@@ -211,4 +247,5 @@ async def investigate(question: str, *, incident_id: str | None = None,
                                      analysis=analysis, settings=settings, findings=findings)
     log.info("request_id=%s total_ms=%s slowest_step=%s", response.request_id,
              response.performance.total_ms, response.performance.slowest_step)
+    remember_turn(response)
     return response

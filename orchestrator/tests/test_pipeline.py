@@ -240,7 +240,7 @@ def test_request_validation_and_non_demo_incidents():
         assert client.post("/api/ask", json={"question": "x" * 2001}).status_code == 400
         assert client.post("/api/ask", json={}).status_code == 422
         feed = client.get("/api/incidents").json()
-        assert {i["id"] for i in feed["incidents"]} <= {"B-01", "B-02", "B-03", "B-04", "B-05"}
+        assert {i["id"] for i in feed["incidents"]} <= {"B-01", "B-02", "B-03", "B-04", "B-05", "C-CART"}
 
 
 def test_three_agents_over_real_http(corpus, monkeypatch):
@@ -370,6 +370,6 @@ def test_home_endpoints_never_return_synthetic_incidents_or_suggestions(monkeypa
     monkeypatch.setattr(main.INCIDENTS, "_cache", None)
     with TestClient(app) as client:
         feed = client.get("/api/incidents").json()
-        assert [i["id"] for i in feed["incidents"]] == ["B-01", "B-02", "B-03", "B-04", "B-05"]
+        assert [i["id"] for i in feed["incidents"]] == ["B-01", "B-02", "B-03", "B-04", "B-05", "C-CART"]
         assert {i["status"] for i in feed["incidents"]} == {"unknown"} and feed["live"] is False
         assert client.get("/api/suggestions").json() == []

@@ -72,6 +72,9 @@ SOLUTIONS - include them only when the evidence supports them:
         null. The application uses that source's real reference as the file/line location.
       Prefer explicit edits over vague advice when supported. Never fabricate a value, file,
       line number, or exact edit when the evidence only supports further investigation.
+  For a "fix" step supported by a CODE source, state in "why" the file path and line range taken
+  from that source's ref (for example "src/app/handler.ts lines 32-43"; omit the commit) and what
+  to change there, such as which statements to remove or which condition to correct.
   If the evidence supports no concrete step, return an empty list.
 - not_ruled_out: for intent "incident" only, one sentence on the main alternative the evidence does
   not exclude, or a source gap that prevents excluding it; otherwise null. Put any evidence IDs it

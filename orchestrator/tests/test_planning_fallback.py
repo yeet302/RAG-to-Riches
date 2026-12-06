@@ -60,7 +60,7 @@ def test_terms_are_the_words_the_user_typed(question, expected):
     assert question_terms(question) == expected
 
 
-@pytest.mark.parametrize("question", [DEMO_B01, *SHEET.values()])
+@pytest.mark.parametrize("question", [DEMO_B01, *(q for i, q in SHEET.items() if i.startswith("B-"))])
 def test_timeout_fallback_gives_each_agent_the_questions_terms(question):
     result = asyncio.run(analyze_question(question, configured(llm_timeout_seconds=0.05),
                                           transport=slow_transport()))
