@@ -10,7 +10,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from agents import TASKS
-from azure_client import complete_json, completion_url
+from azure_client import ModelResponseError, complete_json, completion_url
 from router import RoutePlan, classify, fast_route, matched_words, question_terms
 from schemas import AgentAssignment, QueryAnalysis, QueryIntent, RoutingMode
 from settings import Settings
@@ -112,8 +112,9 @@ async def analyze_question(question: str, settings: Settings,
     except Exception as exc:
         # Never expose credentials, URLs, provider bodies, or raw exception messages.
         elapsed = time.perf_counter() - started
-        log.warning("query_analysis_failure_type=%s elapsed_s=%.1f limit_s=%g",
-                    type(exc).__name__, elapsed, settings.llm_timeout_seconds)
+        log.warning("query_analysis_failure_type=%s elapsed_s=%.1f limit_s=%g detail=%s",
+                    type(exc).__name__, elapsed, settings.llm_timeout_seconds,
+                    exc if isinstance(exc, ModelResponseError) else "-")
         return result.model_copy(update={
             "source": "keyword_fallback", "warning": fallback_warning(exc, settings)})
 
@@ -126,6 +127,8 @@ def fallback_warning(exc: Exception, settings: Settings) -> str:
     if isinstance(exc, httpx.HTTPStatusError):
         return (f"Azure planning returned HTTP {exc.response.status_code}, "
                 "so keyword routing was used with the question's own terms.")
+    if isinstance(exc, ModelResponseError):   # fixed, safe sentences: say exactly what went wrong
+        return f"Azure planning failed: {exc}. Keyword routing was used with the question's own terms."
     return (f"Azure planning failed ({type(exc).__name__}), "
             "so keyword routing was used with the question's own terms.")
 

@@ -380,3 +380,28 @@ def test_http_errors_are_not_retried_or_hidden(status):
     assert len(calls)==1
     assert finding.status==('no_access' if status in (401,403) else 'error')
     assert finding.error.http_status==status
+
+
+def test_successful_answer_with_a_handoff_keeps_its_claims(caplog):
+    """An ok answer that also includes a gap handoff used to fail as MODEL_HANDOFF_INVALID twice and fall
+    back to excerpts only. Now the cited claims are kept, the handoff is dropped, and only one model call is made."""
+    caplog.set_level('INFO', logger='docs_agent')
+    agent = offline_agent()
+    calls = []
+    def respond(req):
+        calls.append(req)
+        return model_json({'status': 'ok', 'claims': [{'text': 'Build using JDK 21.', 'citations': [1]}], 'hypotheses': [],
+                           'handoff': {'unexplained_behavior': 'Why only some requests fail.',
+                                       'next_check': 'Read the GetAds handler.', 'documented_context': []}})
+    agent.llm_transport = httpx.MockTransport(respond)
+    finding = asyncio.run(agent.run(request(CASES[0]['question'])))
+    assert finding.status == 'ok' and finding.error is None
+    assert 'Build using JDK 21.' in finding.summary
+    assert len(calls) == 1
+    assert 'handoff_dropped' in caplog.text
+
+
+def test_prompt_reserves_the_handoff_for_no_evidence():
+    from docs_agent.main import SYSTEM_PROMPT
+    assert 'For a troubleshooting question with no_evidence, include a handoff' in SYSTEM_PROMPT
+    assert 'For ok, provide 1-5 concise claims; hypotheses may be empty and handoff must be null.' in SYSTEM_PROMPT

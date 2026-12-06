@@ -96,7 +96,7 @@ from a shared service, operation, or error code alone. For procedures, cover eac
 requested part and include documented prerequisites, exact commands, and where to run them.
 For ok, provide 1-5 concise claims; hypotheses may be empty and handoff must be null.
 If the excerpts cannot answer the question, use no_evidence with empty claims and
-hypotheses. For a troubleshooting question, include a handoff with unexplained_behavior
+hypotheses. For a troubleshooting question with no_evidence, include a handoff with unexplained_behavior
 (the specific symptom not supported by the excerpts), next_check (a concrete, read-only
 code or runtime evidence check), and documented_context (up to two relevant cited claims).
 The documented context may be empty. Describe observations without guessing an incident
@@ -265,7 +265,12 @@ class DocsAgent:
         elif not answer.claims:
             raise ModelContentError('MODEL_CLAIMS_EMPTY', 'The docs model marked an answer successful without claims.')
         elif answer.handoff is not None:
-            raise ModelContentError('MODEL_HANDOFF_INVALID', 'A successful docs answer included an evidence gap handoff.')
+            # A handoff belongs only to no_evidence answers. Models often add one to an answer that has cited
+            # claims anyway; rejecting the whole answer threw away valid claims (twice, then excerpts only), so
+            # keep the claims and drop the handoff instead.
+            log.info('request_id=%s stage=model outcome=handoff_dropped reason=ok_answer_with_handoff',
+                     request.request_id if request else '-')
+            answer = answer.model_copy(update={'handoff': None})
         context = answer.handoff.documented_context if answer.handoff else []
         if answer.handoff is not None:
             fields = (answer.handoff.unexplained_behavior, answer.handoff.next_check)

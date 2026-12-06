@@ -83,3 +83,7 @@ Run `check_setup.py --deep`, then look at `diagnostics/local-run/<time>/code.log
 Other symptoms: **405 on `/api/ask/stream`** = an old orchestrator is still running (step 6 stops
 it). **Code agent returns no evidence** = the search index wasn't built for `CODE_REF`; ask Navya,
 or run `python -m code_agent.index_repo` with the same `.env`.
+
+## Deploy to Azure
+
+To run the app as a live website on Azure App Service, see [deploy/DEPLOY_AZURE.md](deploy/DEPLOY_AZURE.md).

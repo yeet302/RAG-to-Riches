@@ -40,7 +40,10 @@ export default function StepList({ steps, question, conversationId, evidence, on
   const tried = outcomes.filter(Boolean).length;
   // A check that worked only confirms the cause, so it leads to the next fix instead of closing the plan.
   const resolvedBy = outcomes.findIndex((outcome, i) => outcome === 'worked' && steps[i].kind !== 'verify');
-  const exhausted = resolvedBy < 0 && steps.every((_, i) => outcomes[i]);
+  const allTried = steps.every((_, i) => outcomes[i]);
+  const worked = steps.map((_, i) => i).filter((i) => outcomes[i] === 'worked');
+  const workedNames = worked.length === 1 ? `Fix ${worked[0] + 1}`
+    : `Fixes ${worked.slice(0, -1).map((i) => i + 1).join(', ')} and ${worked[worked.length - 1] + 1}`;
   const allOpen = open.size === steps.length;
 
   // Keep the recommended sequence and original feedback indices, including when a kind recurs.
@@ -120,7 +123,10 @@ export default function StepList({ steps, question, conversationId, evidence, on
           <p><b>Fix {resolvedBy + 1} worked.</b> Check that the original problem is gone. You can still open the other fixes if you need them.</p>
           <button type="button" className="link small" onClick={() => undo(resolvedBy)}>Undo</button>
         </div>}
-        {exhausted && <div className="resolved-note warn">
+        {resolvedBy < 0 && allTried && worked.length > 0 && <div className="resolved-note">
+          <p><b>{workedNames} worked.</b> {worked.length === 1 ? 'It was a check' : 'They were checks'}, so {worked.length === 1 ? 'it confirms' : 'they confirm'} what is happening but {worked.length === 1 ? "doesn't" : "don't"} change anything. Make the change {worked.length === 1 ? 'it points' : 'they point'} to, then check that the original problem is gone.</p>
+        </div>}
+        {resolvedBy < 0 && allTried && worked.length === 0 && <div className="resolved-note warn">
           <p><b>None of these fixes solved it.</b> Use the sources below to keep investigating, or bring in the team that owns the component.</p>
         </div>}
         {saveFailed && <p className="muted small">Your answer is shown here, but it could not be saved to the server.</p>}

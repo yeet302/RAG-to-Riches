@@ -17,3 +17,6 @@ orchestrator/results/*.sqlite3*
 
 # Investigation exports contain local answers and logs; share them separately.
 orchestrator/results/*accuracy_results.csv
+
+# Azure deployment output (the zip and app settings, which contain keys).
+deploy/out/

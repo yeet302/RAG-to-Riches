@@ -24,6 +24,10 @@ def annotate_errors(response: CopilotResponse) -> CopilotResponse:
             message=warning or "LLM planning was unavailable; keyword delegation was used.",
             resolution=("Raise LLM_TIMEOUT_SECONDS in orchestrator/.env (default 30), restart the orchestrator, and retry."
                         if timed_out else
+                        "Run az login in the terminal that starts the services, then restart them."
+                        if "sign-in failed" in warning else
+                        "Retry the question; if it keeps happening, check the orchestrator model deployment in Azure."
+                        if "The model " in warning else
                         "Check the orchestrator model configuration, Azure access, and planning timeout."),
             retryable=True))
     if response.synthesis and response.synthesis.source == "evidence_fallback":

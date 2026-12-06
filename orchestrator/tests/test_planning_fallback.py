@@ -149,3 +149,43 @@ def test_entra_token_is_refreshed_when_about_to_expire(entra):
     assert asyncio.run(azure_client.model_headers("entra", ""))["Authorization"] == "Bearer old"
     assert asyncio.run(azure_client.model_headers("entra", ""))["Authorization"] == "Bearer new"
     assert entra.call_count == 2
+
+
+# ---- A planning failure says which problem happened (was just "ValueError") ----
+@pytest.mark.parametrize("body,detail", [
+    ({"status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}, "output": []},
+     "The model did not finish (status=incomplete, reason=max_output_tokens)"),
+    ({"status": "incomplete", "incomplete_details": {"reason": "content_filter"}, "output": []},
+     "The model did not finish (status=incomplete, reason=content_filter)"),
+    ({"status": "completed", "output": []}, "The model returned no text"),
+    ({"status": "failed", "error": {"code": "server_error", "message": "private detail"}, "output": []},
+     "The model call failed (code=server_error)"),
+    ({"status": "incomplete", "incomplete_details": {"reason": "<script>secret</script>"}, "output": []},
+     "The model did not finish (status=incomplete, reason=unknown)"),
+])
+def test_responses_api_failures_are_named(body, detail):
+    settings = configured(llm_endpoint="https://example.invalid/openai/v1/responses")
+    result = asyncio.run(analyze_question(DEMO_B01, settings, transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, json=body))))
+    assert result.source == "keyword_fallback"
+    assert result.warning == f"Azure planning failed: {detail}. Keyword routing was used with the question's own terms."
+    assert "private detail" not in result.warning and "secret" not in result.warning
+
+
+def test_chat_completion_stopped_early_is_named():
+    body = {"choices": [{"finish_reason": "length", "message": {"content": "{\"intent\":"}}]}
+    result = asyncio.run(analyze_question(DEMO_B01, configured(), transport=httpx.MockTransport(
+        lambda request: httpx.Response(200, json=body))))
+    assert result.warning.startswith("Azure planning failed: The model stopped early (finish_reason=length).")
+
+
+def test_azure_sign_in_failure_is_named(monkeypatch):
+    from azure.core.exceptions import ClientAuthenticationError
+    azure_client.clear_token_cache()
+    credential = MagicMock()
+    credential.__enter__.return_value.get_token.side_effect = ClientAuthenticationError("private token detail")
+    monkeypatch.setattr("azure.identity.DefaultAzureCredential", lambda: credential)
+    result = asyncio.run(analyze_question(DEMO_B01, configured(llm_auth_mode="entra", llm_api_key=""),
+                                          transport=slow_transport(0)))
+    assert result.warning.startswith("Azure planning failed: Azure sign-in failed (run az login")
+    assert "private token detail" not in result.warning

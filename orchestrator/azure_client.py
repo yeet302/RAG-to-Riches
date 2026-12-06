@@ -36,13 +36,19 @@ async def model_headers(auth_mode: str, api_key: str) -> dict[str, str]:
             with DefaultAzureCredential() as credential:
                 return credential.get_token(scope)
         except AzureError as exc:
-            raise ValueError("Azure identity authentication failed; check Azure sign-in and access.") from exc
+            raise ModelResponseError("Azure sign-in failed (run az login in the terminal that starts the services)") from exc
 
     token = await asyncio.to_thread(acquire_token)
     expires_on = getattr(token, "expires_on", None)
     if isinstance(expires_on, (int, float)) and not isinstance(expires_on, bool):
         _TOKEN_CACHE[scope] = (token.token, float(expires_on))
     return {"Authorization": "Bearer " + token.token}
+
+
+class ModelResponseError(ValueError):
+    """The model answered, but not with usable text. The message is always one of this module's fixed
+    sentences plus Azure's short reason code (for example max_output_tokens or content_filter), so it is
+    safe to show to users and write to logs."""
 
 
 def completion_url(settings: Settings) -> str:
@@ -95,30 +101,41 @@ async def complete_json(settings: Settings, system_prompt: str, user_content: st
         else:
             choice = body["choices"][0]
             message = choice["message"]
-            if choice.get("finish_reason") != "stop" or message.get("refusal"):
-                raise ValueError("Incomplete or refused model response")
+            if message.get("refusal"):
+                raise ModelResponseError("The model refused to answer")
+            if choice.get("finish_reason") != "stop":
+                raise ModelResponseError(f"The model stopped early (finish_reason={_code(choice.get('finish_reason'))})")
             content = message["content"]
         if not isinstance(content, str) or not content.strip():
-            raise ValueError("Missing model text")
+            raise ModelResponseError("The model returned no text")
         return content
 
 
 def responses_text(body: dict) -> str:
     """Extract completed assistant text, ignoring reasoning and rejecting refusals."""
-    if body.get("status") != "completed" or body.get("error"):
-        raise ValueError("Incomplete or failed model response")
+    if body.get("error"):
+        raise ModelResponseError(f"The model call failed (code={_code((body.get('error') or {}).get('code'))})")
+    if body.get("status") != "completed":
+        reason = (body.get("incomplete_details") or {}).get("reason")
+        raise ModelResponseError(f"The model did not finish (status={_code(body.get('status'))}, reason={_code(reason)})")
     chunks = []
     for item in body["output"]:
         if item.get("type") != "message":
             continue
         if item.get("role") != "assistant" or item.get("status") != "completed":
-            raise ValueError("Incomplete model message")
+            raise ModelResponseError("The model's message was incomplete")
         for part in item["content"]:
             if part.get("type") == "refusal":
-                raise ValueError("Refused model response")
+                raise ModelResponseError("The model refused to answer")
             if part.get("type") == "output_text":
                 text = part["text"]
                 if not isinstance(text, str):
-                    raise ValueError("Invalid model text")
+                    raise ModelResponseError("The model returned text in an unexpected form")
                 chunks.append(text)
     return "".join(chunks)
+
+
+def _code(value) -> str:
+    """Azure's short reason codes only (letters, digits, _ and -); anything else is not shown."""
+    text = str(value) if value is not None else "none"
+    return text[:40] if all(ch.isalnum() or ch in "_-" for ch in text) else "unknown"
