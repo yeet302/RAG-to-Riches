@@ -245,7 +245,7 @@ export default function AccuracyResults({ onAsk }: Props) {
             </div>
           </header>
 
-          <Thread messages={messages} onAsk={onAsk} conversationId={selected.request_id} answerFirst />
+          <Thread messages={messages} onAsk={onAsk} conversationId={selected.request_id} />
 
           {review && <section className="card review-card" id={`review-${selected.request_id}`} aria-label="Review this result">
             <h2>Review this result</h2><p className="muted small">Request {selected.request_id}</p>

@@ -1,4 +1,4 @@
-import { duration } from '../duration';
+import { duration, stepLabel } from '../duration';
 import type { AgentName, TraceEvent, PerformanceSummary } from '../types';
 
 const STAGE: Record<number, string> = {
@@ -11,17 +11,18 @@ const STAGE: Record<number, string> = {
 
 export default function Trace({ trace, agents, performance }: { trace: TraceEvent[]; agents: AgentName[]; performance?: PerformanceSummary | null }) {
   return (
-    <details className="trace">
+    <details className="more-info trace">
       <summary>
-        How Copilot investigated
-        <span className="agent-chips">
+        <span className="more-info-title">How Copilot investigated</span>
+        <span className="agent-chips more-info-meta">
           {agents.map((a) => (
             <span key={a} className={`agent-chip ${a}`}>{a}</span>
           ))}
         </span>
       </summary>
+      <div className="more-info-body">
       {performance && (
-        <p>Total: {duration(performance.total_ms)}. Slowest step: {performance.slowest_step}.</p>
+        <p className="muted small">Total {duration(performance.total_ms)} · slowest step: {stepLabel(performance.slowest_step)}</p>
       )}
       <ol>
         {trace.map((t, i) => (
@@ -35,6 +36,7 @@ export default function Trace({ trace, agents, performance }: { trace: TraceEven
           </li>
         ))}
       </ol>
+      </div>
     </details>
   );
 }

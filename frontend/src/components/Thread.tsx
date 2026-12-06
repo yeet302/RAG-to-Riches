@@ -9,11 +9,9 @@ interface Props {
   messages: Message[];
   onAsk: (q: string) => void;
   conversationId: string;
-  /** Show the answer before the timings (the results history, where the answer is what you look for). */
-  answerFirst?: boolean;
 }
 
-export default function Thread({ messages, onAsk, conversationId, answerFirst = false }: Props) {
+export default function Thread({ messages, onAsk, conversationId }: Props) {
   return (
     <div className="thread" aria-live="polite">
       {messages.map((m) => {
@@ -47,11 +45,13 @@ export default function Thread({ messages, onAsk, conversationId, answerFirst = 
         const r = m.response;
         return (
           <div key={m.id} className="msg assistant">
-            {!answerFirst && <Performance response={r} />}
             {r.synthesis && (
               <div className="answer-provenance">
                 <span className="pill">
                   {r.synthesis.source === 'llm' ? 'AI answer' : r.synthesis.source === 'evidence_fallback' ? 'Evidence fallback' : 'Evidence list'}
+                </span>
+                <span className={r.accuracy_recorded ? 'muted small' : 'error-text small'}>
+                  {r.accuracy_recorded ? 'Saved to Accuracy results' : 'Could not be saved to Accuracy results'}
                 </span>
                 {r.synthesis.warning && <p className="muted small" role="status">{r.synthesis.warning}</p>}
               </div>
@@ -74,24 +74,28 @@ export default function Thread({ messages, onAsk, conversationId, answerFirst = 
             ) : (
               <AnswerCard response={r} onAsk={onAsk} conversationId={conversationId} />
             )}
-            {answerFirst && <Performance response={r} />}
+            {/* Details for anyone who wants them, closed by default, below the answer. */}
+            <Performance response={r} />
             {r.analysis && (
-              <details className="trace">
+              <details className="more-info">
                 <summary>
-                  Question analysis: {r.analysis.fast_path ? 'Fast path (no planning call)' : r.analysis.source === 'llm' ? 'Azure AI' : r.analysis.source === 'keyword_fallback' ? 'Keyword fallback' : 'Keywords'}
+                  <span className="more-info-title">Question analysis</span>
+                  <span className="more-info-meta">{r.analysis.fast_path ? 'Fast path, no planning call' : r.analysis.source === 'llm' ? 'Planned by Azure AI' : r.analysis.source === 'keyword_fallback' ? 'Keyword fallback' : 'Keyword routing'}</span>
                 </summary>
-                <p>{r.analysis.summary}</p>
-                <p className="muted small">{r.analysis.reason}</p>
-                {r.analysis.warning && <p role="status">{r.analysis.warning}</p>}
-                <ol>
-                  {r.analysis.assignments?.slice().sort((a, b) => a.stage - b.stage).map((assignment) => (
-                    <li key={assignment.agent}>
-                      <strong>{assignment.agent}: Stage {assignment.stage}</strong>
-                      <p>{assignment.question}</p>
-                      <p className="muted small">{assignment.task}</p>
-                    </li>
-                  ))}
-                </ol>
+                <div className="more-info-body">
+                  <p>{r.analysis.summary}</p>
+                  <p className="muted small">{r.analysis.reason}</p>
+                  {r.analysis.warning && <p className="warning-text" role="status">{r.analysis.warning}</p>}
+                  <ol className="assignment-list">
+                    {r.analysis.assignments?.slice().sort((a, b) => a.stage - b.stage).map((assignment) => (
+                      <li key={assignment.agent}>
+                        <p><span className={`agent-chip ${assignment.agent}`}>{assignment.agent}</span> <span className="muted small">Stage {assignment.stage}</span></p>
+                        <p>{assignment.question}</p>
+                        <p className="muted small">{assignment.task}</p>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
               </details>
             )}
             <Trace trace={r.trace} agents={r.agents_used} performance={r.performance} />

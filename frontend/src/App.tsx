@@ -37,6 +37,15 @@ export default function App() {
   const [incidentsError, setIncidentsError] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [followups, setFollowups] = useState<string[]>([]);
+  // The follow-up suggestions sit in the bar that stays on screen while scrolling, so they can be hidden.
+  // The choice is remembered on this browser.
+  const [showFollowups, setShowFollowupsState] = useState<boolean>(() => {
+    try { return window.localStorage.getItem('copilot.showFollowups') !== 'false'; } catch { return true; }
+  });
+  const setShowFollowups = (show: boolean) => {
+    setShowFollowupsState(show);
+    try { window.localStorage.setItem('copilot.showFollowups', String(show)); } catch { /* not available */ }
+  };
   const [suggestionsLoading, setSuggestionsLoading] = useState(false);
   const [suggestionsUnavailable, setSuggestionsUnavailable] = useState(false);
   const suggestionVersion = useRef(0);
@@ -151,18 +160,22 @@ export default function App() {
           <Composer onSubmit={(q) => ask(q)} busy={busy} compact={inChat} />
           <section className="query-suggestions" aria-label={inChat ? 'Follow-up questions' : 'Example investigations'}>
             <div className="query-suggestions-heading">
-              <span>{inChat ? 'Keep investigating' : 'Choose a starting point'}</span>
-              {followups.length > 0 && <span className="suggestion-ai">✦ AI follow-ups</span>}
+              <span>{inChat ? 'Suggested follow-up questions' : 'Choose a starting point'}</span>
+              {inChat && followups.length > 0 && showFollowups && <span className="suggestion-ai">✦ Written by AI</span>}
+              {inChat && <button type="button" className="link small suggestions-toggle" aria-expanded={showFollowups}
+                aria-controls="followup-list" onClick={() => setShowFollowups(!showFollowups)}>
+                {showFollowups ? 'Hide' : `Show${followups.length ? ` (${followups.length})` : ''}`}
+              </button>}
             </div>
             {!inChat ? <div className="query-starters">
               {starterQuestions.map(({ topic, question }) => <button type="button" className="query-starter" key={topic} disabled={busy} onClick={() => ask(question)}>
                 <span>{topic} <span aria-hidden="true">↗</span></span><small>{question}</small>
               </button>)}
-            </div> : <>
+            </div> : showFollowups && <div id="followup-list">
               <p className="muted small" role="status">{busy ? 'Follow-up ideas will appear here when the investigation finishes.' : suggestionsLoading ? 'Thinking of useful next questions…' : suggestionsUnavailable ? 'AI suggestions are unavailable. Ask your own follow-up above.' : !followups.length ? 'Ask another question to continue investigating.' : ''}</p>
               {followups.length > 0 && <div className="query-followups">{followups.map((question) =>
                 <button type="button" className="query-followup" key={question} disabled={busy} onClick={() => ask(question)}><span aria-hidden="true">↳</span>{question}</button>)}</div>}
-            </>}
+            </div>}
           </section>
         </div>
 
