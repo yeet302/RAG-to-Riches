@@ -91,13 +91,21 @@ async def discover(settings, question, client, terms):
     def priority(value):
         return (-len(query & terms(value.replace('-', ' ').replace('/', ' '))), value)
 
+    token = getattr(settings, 'github_token', '')
+    github_auth = {'Authorization': f'Bearer {token}'} if token else {}   # only ever sent to api.github.com
+
+    def github_failed(exc):
+        status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+        if status in (403, 429):
+            errors.append('GitHub API rate limit reached' + ('' if token else '; set GITHUB_TOKEN for the docs agent'))
+
     async def github():
         paths = set(settings.paths)
         if settings.github_roots:
             try:
                 tree = json.loads(await read(
                     f'https://api.github.com/repos/{settings.repo}/git/trees/{quote(settings.ref, safe="")}',
-                    params={'recursive': '1'}, headers={'Accept': 'application/vnd.github+json'}))
+                    params={'recursive': '1'}, headers={'Accept': 'application/vnd.github+json', **github_auth}))
                 if not isinstance(tree, dict) or not isinstance(tree.get('tree'), list):
                     raise ValueError('Invalid tree')
                 if tree.get('truncated'):
@@ -111,7 +119,8 @@ async def discover(settings, question, client, terms):
                             and any(path.startswith(root.rstrip('/') + '/') for root in settings.github_roots)
                             and '..' not in PurePosixPath(path).parts):
                         paths.add(path)
-            except (httpx.HTTPError, ValueError, TypeError, AttributeError):
+            except (httpx.HTTPError, ValueError, TypeError, AttributeError) as exc:
+                github_failed(exc)
                 errors.append('GitHub document discovery unavailable; configured files still searched')
         ordered = sorted(paths, key=priority)
         if len(ordered) > settings.max_github_docs:
@@ -119,13 +128,15 @@ async def discover(settings, question, client, terms):
         async def fetch(path):
             try:
                 text = await read(f'https://api.github.com/repos/{settings.repo}/contents/{quote(path, safe="/")}',
-                                  params={'ref': settings.ref}, headers={'Accept': 'application/vnd.github.raw+json'})
+                                  params={'ref': settings.ref},
+                                  headers={'Accept': 'application/vnd.github.raw+json', **github_auth})
                 if len(text.encode('utf-8')) > 1_000_000:
                     raise ValueError('Document too large')
                 link = f'https://github.com/{settings.repo}/blob/{quote(settings.ref, safe="")}/{quote(path, safe="/")}'
                 documents.append(Document(path, text, link, True))
                 searched.append(path)
-            except (httpx.HTTPError, ValueError):
+            except (httpx.HTTPError, ValueError) as exc:
+                github_failed(exc)
                 errors.append(f'{path}: documentation unavailable')
         await asyncio.gather(*(fetch(path) for path in ordered[:settings.max_github_docs]))
 

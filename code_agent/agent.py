@@ -53,7 +53,8 @@ evidence (array of {path, commit, start_line, end_line, summary}),
 upstream_refs_used (array of reference strings from supplied upstream evidence),
 limitations (array of strings).
 
-Every code citation must include its exact retrieved commit SHA and lines read via read_source.
+Every code citation must include its exact retrieved commit SHA and line numbers you were shown,
+by read_source or in a search_code result; citations of lines you were not shown are discarded.
 Cite the narrowest line range that contains the behavior you describe (for a defect, the exact
 statements or block responsible, typically under 20 lines), not the whole file or function you read.
 When you identify a defect, include one citation covering exactly the lines that must change.
@@ -185,6 +186,70 @@ def tool_definitions():
     ]
 
 
+def lines_shown(hit, pinned_sha) -> set[int]:
+    """Line numbers a search hit actually showed the model: the numbered "N: text" lines in its
+    content, inside its start/end range, at the pinned commit. Content cut off at 5000 characters
+    does not count."""
+    if not isinstance(hit, dict) or not hit.get("path") or hit.get("commit") != pinned_sha:
+        return set()
+    try:
+        lo, hi = int(hit.get("start_line", 0)), int(hit.get("end_line", 0))
+    except (TypeError, ValueError):
+        return set()
+    numbers = {int(n) for n in re.findall(r"(?m)^(\d+): ", str(hit.get("content") or ""))}
+    return {n for n in numbers if lo <= n <= hi}
+
+
+def verified_range(item, verified):
+    """The (path, commit, start, end) of a cited range made only of lines the agent actually read,
+    or a short reason why nothing can be accepted.
+
+    The model often writes a citation slightly differently from what it read: "./src/x.java" for
+    "src/x.java", a shortened commit, or a range that runs a few lines past the window it read.
+    Rejecting those dropped every citation (status no_evidence even with a correct answer). Matching
+    the path and commit loosely and keeping the longest run of lines that were really read keeps the
+    rule that evidence can only be text the agent saw.
+    """
+    if not isinstance(item, dict):
+        return "not_an_object"
+    path = str(item.get("path") or "").strip()
+    while path.startswith("./"):
+        path = path[2:]
+    path = path.lstrip("/")
+    commit = str(item.get("commit", "")).strip().lower()
+    try:
+        lo, hi = int(item.get("start_line", 0)), int(item.get("end_line", 0))
+    except (TypeError, ValueError):
+        return "bad_line_numbers"
+    if lo < 1 or hi < lo:
+        return "bad_line_numbers"
+    keys = [key for key in verified if key[0] == path]
+    if not keys:
+        return "file_not_read"
+    if commit:
+        matches = [key for key in keys if key[1].lower() == commit
+                   or (len(commit) >= 7 and key[1].lower().startswith(commit))]
+        if len(matches) != 1:
+            return "commit_not_read"
+        key = matches[0]
+    elif len(keys) == 1:
+        key = keys[0]
+    else:
+        return "commit_missing"
+    read = verified[key]
+    best, start = None, None
+    for line in range(lo, min(hi, lo + 200) + 1):   # the longest run of read lines inside the citation
+        if line in read:
+            start = line if start is None else start
+            if best is None or line - start > best[1] - best[0]:
+                best = (start, line)
+        else:
+            start = None
+    if best is None:
+        return "lines_not_read"
+    return key[0], key[1], best[0], best[1]
+
+
 class CodeAgent:
     name = "code"
 
@@ -269,6 +334,12 @@ class CodeAgent:
                     elif call.name == "search_code":
                         result = perform('tool.search_code', self.retriever.search_code, **args)
                         searched.append(f"Azure AI Search: {args.get('query', '')}")
+                        # Search hits are numbered source lines at the pinned commit, so the lines the
+                        # model was shown count as read (it often answers from them without read_source).
+                        for hit in result if isinstance(result, list) else []:
+                            shown = lines_shown(hit, pinned_sha)
+                            if shown:
+                                verified.setdefault((hit["path"], hit["commit"]), set()).update(shown)
                     elif call.name == "read_source":
                         result = perform('tool.read_source', self.retriever.read_source, **args)
                         verified.setdefault(
@@ -316,22 +387,19 @@ class CodeAgent:
             phase = 'model_output'
             result = parse_model_result(raw)
             evidence = []
-            for item in result.get("evidence", []):
-                path = item.get("path", "")
-                commit = item.get("commit", "")
-                lo, hi = int(item.get("start_line", 0)), int(item.get("end_line", 0))
-                # An LLM cannot fabricate evidence: accept only ranges it actually read.
-                if (
-                    (path, commit) not in verified
-                    or not (1 <= lo <= hi <= lo + 200)
-                    or not all(i in verified[(path, commit)] for i in range(lo, hi + 1))
-                ):
+            items = result.get("evidence", [])
+            for item in items if isinstance(items, list) else []:
+                cited = verified_range(item, verified)
+                if isinstance(cited, str):   # a reason: the cited lines were not all read
+                    log.info('request_id=%s stage=evidence outcome=rejected reason=%s path=%s',
+                             context.get('request_id', '-'), cited, str(item.get('path', ''))[:200])
                     continue
+                path, commit, lo, hi = cited
                 evidence.append(
                     Evidence(
                         source_type="code",
                         agent="code",
-                        summary=item["summary"],
+                        summary=str(item.get("summary") or f"{path} lines {lo}-{hi}"),
                         ref=f"{path}@{commit}:L{lo}-L{hi}",
                         link=self.retriever.url(path, lo, hi, commit),
                     )
@@ -352,6 +420,9 @@ class CodeAgent:
                 limits.append("No upstream Logs/Docs evidence received")
             elif supplied_refs and not correlated_refs:
                 limits.append("No explicit Logs/Docs reference correlation reported")
+            log.info('request_id=%s stage=evidence cited=%s accepted=%s files_seen=%s',
+                     context.get('request_id', '-'), len(items) if isinstance(items, list) else 0,
+                     len(evidence), len(verified))
             status = "ok" if evidence else "no_evidence"
             return AgentFinding(
                 agent="code",

@@ -163,6 +163,12 @@ class DocsAgent:
         async with httpx.AsyncClient(timeout=settings.fetch_timeout, follow_redirects=False,
                                      trust_env=False, transport=self.docs_transport) as client:
             documents, searched, unavailable = await discover(settings, question, client, terms)
+        github_docs = sum(document.github for document in documents)
+        log.info('stage=discovery documents=%s github=%s web=%s pages_searched=%s gaps=%s github_token=%s',
+                 len(documents), github_docs, len(documents) - github_docs, len(searched), len(unavailable),
+                 'set' if settings.github_token else 'not_set')
+        for gap in unavailable[:5]:
+            log.info('stage=discovery gap=%s', gap[:160])
         query = terms(question)
         candidates = []
         frequencies = Counter()
@@ -176,6 +182,7 @@ class DocsAgent:
                 candidates.append((document, index, end, excerpt, len(words), matches))
         count = len(candidates)
         if not count:
+            log.info('stage=ranking excerpts=0 matched=0')
             return [], searched, unavailable
         average = sum(length for _, _, _, _, length, _ in candidates) / count
         # Binary BM25 counts each matching term once and normalizes for excerpt length.
@@ -196,6 +203,7 @@ class DocsAgent:
             hits.append((score, Evidence(summary=excerpt.strip()[:300], ref=ref,
                                          link=link, snippet=excerpt)))
         hits.sort(key=lambda hit: -hit[0])
+        log.info('stage=ranking excerpts=%s matched=%s', count, len(hits))
         return [hit[1] for hit in hits], searched, unavailable
 
     async def request_completion(self, messages, *, structured=False):

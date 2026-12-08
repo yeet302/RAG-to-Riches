@@ -17,6 +17,9 @@ class Settings:
     api_style: str = 'openai_v1'
     api_version: str = ''
     token: str = field(default='', repr=False)
+    # Optional GitHub token, sent only to api.github.com. Without it GitHub allows 60 requests an hour per
+    # IP address, shared with other apps on a cloud host, and discovery can return no documents.
+    github_token: str = field(default='', repr=False)
     timeout: float = 18
     fetch_timeout: float = 5
     llm_timeout: float = 10
@@ -79,6 +82,7 @@ class Settings:
             api_style=os.getenv('AZURE_AI_API_STYLE', 'openai_v1'),
             api_version=os.getenv('AZURE_AI_API_VERSION', ''),
             token=os.getenv('DOCS_AGENT_TOKEN', ''),
+            github_token=(os.getenv('DOCS_GITHUB_TOKEN') or os.getenv('GITHUB_TOKEN', '')).strip(),
             timeout=float(os.getenv('DOCS_TIMEOUT_SECONDS', '18')),
             fetch_timeout=float(os.getenv('DOCS_FETCH_TIMEOUT_SECONDS', '5')),
             llm_timeout=float(os.getenv('LLM_TIMEOUT_SECONDS', '10')),

@@ -138,3 +138,96 @@ def test_final_message_refusal_is_not_treated_as_json():
         content=[SimpleNamespace(type="refusal",refusal="private refusal body")])])
     with pytest.raises(CodeModelOutputError, match="refusal"):
         final_output_text(response)
+
+
+# ---- Citations written slightly differently from what was read are kept, but only the lines read ----
+SHA = "9f2c4e1a7b3d5f6e8a0c1b2d3e4f5a6b7c8d9e0f"
+READ = {("src/ad/src/main/java/oteldemo/AdService.java", SHA): set(range(1, 181))}
+
+
+def cite(**changes):
+    item = dict(path="src/ad/src/main/java/oteldemo/AdService.java", commit=SHA, start_line=120, end_line=140,
+                summary="GetAds throws UNAVAILABLE when adFailure is on")
+    item.update(changes)
+    return item
+
+
+@pytest.mark.parametrize("item,expected", [
+    (cite(), "L120-L140"),
+    (cite(path="./src/ad/src/main/java/oteldemo/AdService.java"), "L120-L140"),   # leading ./
+    (cite(path="/src/ad/src/main/java/oteldemo/AdService.java"), "L120-L140"),    # leading /
+    (cite(commit=SHA[:7]), "L120-L140"),                                          # short commit
+    (cite(commit=SHA.upper()), "L120-L140"),
+    (cite(start_line=170, end_line=195), "L170-L180"),   # runs past the window read: keep the read part
+])
+def test_citations_are_matched_loosely_but_never_beyond_lines_read(monkeypatch, item, expected):
+    agent = agent_with_output(monkeypatch, json.dumps(payload(evidence=[item])), READ)
+    finding = asyncio.run(agent.run("GetAds", {"request_id": "loose"}))
+    assert finding.status == "ok" and len(finding.evidence) == 1
+    assert finding.evidence[0].ref == f"src/ad/src/main/java/oteldemo/AdService.java@{SHA}:{expected}"
+
+
+@pytest.mark.parametrize("item,reason", [
+    (cite(path="src/ad/Other.java"), "file_not_read"),
+    (cite(commit="0000000"), "commit_not_read"),
+    (cite(commit="9f2"), "commit_not_read"),                     # too short to identify a commit
+    (cite(start_line=181, end_line=190), "lines_not_read"),      # nothing in the range was read
+    (cite(start_line=10, end_line=5), "bad_line_numbers"),
+    (cite(path=".github/../src/ad/src/main/java/oteldemo/AdService.java"), "file_not_read"),
+])
+def test_citations_of_unread_text_are_rejected_with_a_logged_reason(monkeypatch, caplog, item, reason):
+    caplog.set_level("INFO", logger="code_agent")
+    agent = agent_with_output(monkeypatch, json.dumps(payload(evidence=[item])), READ)
+    finding = asyncio.run(agent.run("GetAds", {"request_id": "strict"}))
+    assert finding.status == "no_evidence" and not finding.evidence
+    assert f"stage=evidence outcome=rejected reason={reason}" in caplog.text
+    assert "stage=evidence cited=1 accepted=0 files_seen=1" in caplog.text
+
+
+def test_two_versions_of_a_file_need_the_commit():
+    from code_agent.agent import verified_range
+    read = {("a.java", "a" * 40): {1, 2}, ("a.java", "b" * 40): {1, 2}}
+    assert verified_range(dict(path="a.java", commit="", start_line=1, end_line=2), read) == "commit_missing"
+    assert verified_range(dict(path="a.java", commit="b" * 8, start_line=1, end_line=2), read) == ("a.java", "b" * 40, 1, 2)
+
+
+# ---- Lines shown in search results count as read (the agent often answers without read_source) ----
+def hit(start=101, end=140, commit=SHA, path="src/ad/src/main/java/oteldemo/AdService.java", shown=None):
+    numbers = range(start, end + 1) if shown is None else shown
+    return dict(path=path, commit=commit, start_line=start, end_line=end,
+                content="\n".join(f"{n}: line {n}" for n in numbers))
+
+
+def test_search_hits_count_only_the_numbered_lines_shown_at_the_pinned_commit():
+    from code_agent.agent import lines_shown
+    assert lines_shown(hit(), SHA) == set(range(101, 141))
+    assert lines_shown(hit(shown=range(101, 120)), SHA) == set(range(101, 120))   # content was cut off
+    assert lines_shown(hit(commit="0" * 40), SHA) == set()                        # another revision
+    assert lines_shown(hit(shown=[99, 150, 120]), SHA) == {120}                    # outside the hit's range
+    assert lines_shown({"path": "a", "commit": SHA, "start_line": "x"}, SHA) == set()
+
+
+def test_answer_cited_from_search_results_keeps_its_evidence(monkeypatch, caplog):
+    """The Dec 7 B-01 run: four search_code calls, no read_source, three citations, all rejected
+    as file_not_read. Search hits at the pinned commit now count as lines the agent saw."""
+    caplog.set_level("INFO", logger="code_agent")
+    answer = payload(evidence=[cite(start_line=120, end_line=135), cite(path="src/flagd/demo.flagd.json", start_line=1, end_line=5)])
+    responses = [
+        SimpleNamespace(output=[SimpleNamespace(type="function_call", name="search_code", call_id="s-1",
+                                                arguments=json.dumps({"query": "GetAds UNAVAILABLE"}))],
+                        output_text="", status="completed"),
+        SimpleNamespace(output=[], output_text=json.dumps(answer), status="completed"),
+    ]
+    agent = CodeAgent.__new__(CodeAgent)
+    agent.settings = SimpleNamespace(repo="approved/repo", project_endpoint="https://foundry.invalid",
+                                     search_endpoint="https://search.invalid")
+    agent.retriever = SimpleNamespace(resolve_commit=lambda: SHA, search_code=lambda **kwargs: [hit()],
+                                      url=lambda *args: "https://example.invalid/source")
+    agent.client = SimpleNamespace(conversations=SimpleNamespace(create=lambda: SimpleNamespace(id="conv")),
+                                   responses=SimpleNamespace(create=lambda **kwargs: responses.pop(0)))
+    monkeypatch.setattr(agent, "_agent_reference", lambda: {"agent_reference": {"name": "test"}})
+    finding = asyncio.run(agent.run("GetAds", {"request_id": "search-only"}))
+    assert finding.status == "ok"
+    assert [e.ref for e in finding.evidence] == [f"src/ad/src/main/java/oteldemo/AdService.java@{SHA}:L120-L135"]
+    assert "reason=file_not_read path=src/flagd/demo.flagd.json" in caplog.text   # never shown: still rejected
+    assert "stage=evidence cited=2 accepted=1 files_seen=1" in caplog.text

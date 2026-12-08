@@ -193,6 +193,20 @@ def test_partial_result_keeps_coverage_gap_even_if_model_omits_it():
     assert response.sources_unavailable == ["logs agent timed out"]
 
 
+def test_coverage_gaps_read_as_one_sentence_without_double_periods():
+    gaps = ["Document discovery time limit reached; coverage is incomplete",
+            "Limited direct source references to RPC error handling.",
+            "Feature flag state is assumed from the configuration file only.."]
+    response = asyncio.run(generate_answer(
+        result(partial=True, sources_unavailable=gaps), configured(),
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=completion()))))
+    assert response.answer.endswith(
+        "Coverage gaps: Document discovery time limit reached; coverage is incomplete; Limited direct source "
+        "references to RPC error handling; Feature flag state is assumed from the configuration file only.")
+    assert ".." not in response.answer and ".;" not in response.answer
+    assert response.sources_unavailable == gaps   # the raw list is unchanged
+
+
 def test_api_defaults_to_ai_answer_and_allows_evidence_override(monkeypatch):
     calls = []
     async def fake_completion(settings, prompt, user_content, **kwargs):

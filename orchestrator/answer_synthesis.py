@@ -376,8 +376,9 @@ async def generate_answer(response: CopilotResponse, settings: Settings,
                 generated.answer,
             )
             if response.partial:
-                gaps = "; ".join(response.sources_unavailable[:20])
-                text += "\n\nCoverage gaps: " + (gaps or "Some agents or sources were unavailable.")
+                # Agents end some gap messages with a period; strip it so the list reads cleanly.
+                gaps = "; ".join(gap.strip().rstrip(" .;,") for gap in response.sources_unavailable[:20])
+                text += "\n\nCoverage gaps: " + (gaps + "." if gaps else "Some agents or sources were unavailable.")
             response.answer = text
             failure_stage = "solutions"
             cause, steps, not_ruled_out, notes = validate_solutions(

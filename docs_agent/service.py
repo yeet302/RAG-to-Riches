@@ -1,11 +1,20 @@
 """HTTP contract consumed by the orchestrator's HTTPAgent adapter."""
 import hmac
+import logging
 from typing import Optional
 
 from fastapi import FastAPI, Header, HTTPException, Response
 
 from .contracts import AgentFinding, AgentRequest
 from .main import DocsAgent
+
+# Print the docs agent's own messages (discovery counts, model retries) next to uvicorn's request lines.
+agent_log = logging.getLogger('docs_agent')
+if not agent_log.handlers:
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(name)s %(message)s'))
+    agent_log.addHandler(handler)
+    agent_log.setLevel(logging.INFO)
 
 
 def create_app(agent=None):

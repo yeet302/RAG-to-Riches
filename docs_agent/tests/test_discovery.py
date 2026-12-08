@@ -122,3 +122,48 @@ def test_feature_flag_row_keeps_name_and_behavior_together():
     ]
     assert [document.offset for document in docs] == [0, 1, 2]
     assert all(document.link == ROOT + '#flags' for document in docs)
+
+
+# ---- GitHub token, rate-limit message and discovery log (docs found nothing on Azure, Dec 7) ----
+def test_github_token_is_sent_only_to_the_github_api():
+    seen = {}
+    def handler(request):
+        seen.setdefault(request.url.host, set()).add(request.headers.get('authorization'))
+        if request.url.host == 'api.github.com':
+            if '/git/trees/' in request.url.path:
+                return httpx.Response(200, json={'tree': [{'path': 'src/ad/README.md', 'type': 'blob', 'mode': '100644'}]})
+            return httpx.Response(200, text='# Ad service\nGetAds returns ads.\n')
+        return httpx.Response(200, text='<main><p>Ad service troubleshooting feature flags</p></main>')
+    evidence, _, _ = asyncio.run(agent(handler, github_token='secret-token').retrieve('Ad service GetAds'))
+    assert evidence
+    assert seen['api.github.com'] == {'Bearer secret-token'}
+    assert seen['opentelemetry.io'] == {None}
+
+
+def test_github_rate_limit_is_named_and_suggests_a_token():
+    def handler(request):
+        if request.url.host == 'api.github.com':
+            return httpx.Response(403, json={'message': 'API rate limit exceeded'})
+        return httpx.Response(200, text='<main><p>Ad troubleshooting</p></main>')
+    _, _, errors = asyncio.run(agent(handler).retrieve('troubleshooting'))
+    assert 'GitHub API rate limit reached; set GITHUB_TOKEN for the docs agent' in errors
+    _, _, errors = asyncio.run(agent(handler, github_token='t').retrieve('troubleshooting'))
+    assert 'GitHub API rate limit reached' in errors
+
+
+def test_settings_never_show_the_github_token(monkeypatch):
+    monkeypatch.setenv('GITHUB_TOKEN', 'ghp-should-not-appear')
+    settings = Settings.from_env()
+    assert settings.github_token == 'ghp-should-not-appear' and 'ghp-should-not-appear' not in repr(settings)
+
+
+def test_discovery_writes_a_summary_line(caplog):
+    caplog.set_level('INFO', logger='docs_agent')
+    def handler(request):
+        if request.url.host == 'api.github.com':
+            return httpx.Response(429)
+        return httpx.Response(200, text='<main><p>Ad troubleshooting feature flags</p></main>')
+    asyncio.run(agent(handler).retrieve('Ad troubleshooting'))
+    assert 'stage=discovery documents=1 github=0 web=1' in caplog.text
+    assert 'github_token=not_set' in caplog.text and 'stage=ranking excerpts=' in caplog.text
+    assert 'gap=GitHub API rate limit reached' in caplog.text

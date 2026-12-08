@@ -39,7 +39,7 @@ export default function DiagnosisCard({ response: r, conversationId }: Props) {
           </p>
         )}
         {r.sources_unavailable.length > 0 && (
-          <p className="muted small">Copilot couldn't see: {r.sources_unavailable.join(', ')}.</p>
+          <p className="muted small">Copilot couldn't see: {r.sources_unavailable.map((gap) => gap.trim().replace(/[\s.;,]+$/, '')).join('; ')}.</p>
         )}
       </section>
 
