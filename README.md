@@ -238,7 +238,7 @@ The team evaluates incident investigations against known bugs in its modified Op
 - **Round 2:** Five additional faults were committed across Checkout, Product Catalog, Ad Service, and the frontend currency API.
 - **Cart bug (C-CART):** the frontend's cart API drops every item when the cart page loads, although adding to the cart succeeds. This is the scenario used in the final demo.
 - **Final result:** across these 10 planted bugs, Copilot gave the correct root cause and fix for **9 of 10**. The Accuracy Results sheet below records each case, including the one it missed.
-- **Automated tests:** 409 orchestrator tests, 58 Code Agent tests, 74 Documentation Agent tests (7 more need `ORCHESTRATOR_ROOT` and are skipped) and 6 deployment tests, all passing in December 2026. These tests use stand-ins for Azure, so they check the software's behaviour, not live accuracy.
+- **Automated tests:** 409 orchestrator tests, 59 Code Agent tests, 74 Documentation Agent tests (7 more need `ORCHESTRATOR_ROOT` and are skipped) and 6 deployment tests, all passing in December 2026. These tests use stand-ins for Azure, so they check the software's behaviour, not live accuracy.
 
 **Shared accuracy results:** [Incident Copilot Accuracy Results (Google Sheets)](https://docs.google.com/spreadsheets/d/1xh9ISOvCvEJxssYZx1dvHBlHR4EbAQ07Mi0Bzk18rVc/edit)
 
