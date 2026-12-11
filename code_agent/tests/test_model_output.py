@@ -231,3 +231,12 @@ def test_answer_cited_from_search_results_keeps_its_evidence(monkeypatch, caplog
     assert [e.ref for e in finding.evidence] == [f"src/ad/src/main/java/oteldemo/AdService.java@{SHA}:L120-L135"]
     assert "reason=file_not_read path=src/flagd/demo.flagd.json" in caplog.text   # never shown: still rejected
     assert "stage=evidence cited=2 accepted=1 files_seen=1" in caplog.text
+
+
+def test_prompt_traces_the_whole_request_path_and_checks_flag_defaults():
+    """C-CART: the cart page was empty because the frontend API route dropped items, but the agent
+    blamed a backend path that only runs behind the cartFailure flag, which is off by default."""
+    from code_agent.agent import INSTRUCTIONS as SYSTEM_PROMPT
+    assert "follow the whole request path: the page, the web/API layer that" in SYSTEM_PROMPT
+    assert "find that flag's default in the repository's configuration" in SYSTEM_PROMPT
+    assert "Never rely on predetermined service or failure keyword lists." in SYSTEM_PROMPT   # still general
